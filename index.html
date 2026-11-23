@@ -27,6 +27,8 @@ html,body{height:100%;margin:0;background:var(--void);color:var(--ink);overflow:
 .bar{height:4px;width:180px;background:var(--line);position:relative;overflow:hidden}
 .bar i{position:absolute;inset:0 auto 0 0;width:100%;background:var(--signal);transition:width .2s,background .2s}
 .bar.low i{background:var(--hot)}
+.bar.up i{background:var(--cool)}
+.bar.lock i{background:var(--hot);opacity:.45}
 .row{display:flex;gap:14px;align-items:baseline;flex-wrap:wrap}
 .big{font-size:20px;color:var(--ink);font-weight:500}
 .ships{display:flex;gap:6px;height:12px;align-items:center}
@@ -53,11 +55,21 @@ kbd{font-family:var(--mono);border:1px solid var(--line);padding:1px 6px;border-
 .stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 28px;margin:0}
 .stats div{display:grid;gap:4px}
 .stats dd{margin:0;font-family:var(--mono);font-size:20px;font-variant-numeric:tabular-nums}
+.rec{display:grid;gap:8px}
+.log{list-style:none;margin:0;padding:0;display:grid;gap:2px;font-family:var(--mono);font-size:12px;font-variant-numeric:tabular-nums;counter-reset:n}
+.log li{display:grid;grid-template-columns:2ch minmax(9ch,1.4fr) 1fr 1fr 1fr;gap:12px;padding:4px 0;border-top:1px solid var(--line);color:var(--dim);counter-increment:n}
+.log li::before{content:counter(n);color:var(--dim)}
+.log li span:first-child{color:var(--ink)}
+.log li.me,.log li.me span:first-child,.log li.me::before{color:var(--signal)}
+.log li span:last-child{text-align:right}
+#best{color:var(--dim)}
+#best.beat{color:var(--signal)}
 .touch{position:fixed;inset:auto 0 0 0;display:flex;justify-content:space-between;padding-bottom:calc(18px + env(safe-area-inset-bottom,0px));padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));pointer-events:none}
 .touch .grp{display:flex;gap:12px;pointer-events:auto}
 .tbtn{width:64px;height:64px;border-radius:50%;border:1px solid var(--line);background:var(--glass);color:var(--ink);font-family:var(--mono);font-size:11px;letter-spacing:.1em;display:grid;place-items:center;touch-action:none}
 .tbtn.on{border-color:var(--signal);color:var(--signal)}
 .tbtn.fire{width:76px;height:76px}
+@media (max-width:420px){.tbtn{width:56px;height:56px;font-size:10px}.tbtn.fire{width:66px;height:66px}.touch .grp{gap:8px}}
 @media (max-width:560px){.overlay{background:linear-gradient(0deg,rgba(4,6,10,.92) 0%,rgba(4,6,10,.7) 60%,rgba(4,6,10,.2) 100%)}.bar{width:130px}.tl{min-width:130px}}
 </style>
 
@@ -66,12 +78,14 @@ kbd{font-family:var(--mono);border:1px solid var(--line);padding:1px 6px;border-
 <div class="hud" id="hud" hidden>
   <div class="tl">
     <div class="row"><span class="lbl">Ships</span><div class="ships" id="ships"></div></div>
+    <div class="row"><span class="lbl">Shield</span><div class="bar" id="shbar"><i></i></div></div>
     <div class="row"><span id="vel">0.0 m/s</span><span id="hdg">HDG 000°</span></div>
   </div>
   <div class="tr">
     <span class="lbl">Mass cleared</span>
     <span class="big" id="score">0 t</span>
     <span class="lbl" id="wave">Field 1</span>
+    <span class="lbl" id="best"></span>
   </div>
 </div>
 <div id="msg"></div>
@@ -84,8 +98,10 @@ kbd{font-family:var(--mono);border:1px solid var(--line);padding:1px 6px;border-
       <dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Rotate (RCS holds attitude on release)</dd>
       <dt><kbd>↑</kbd></dt><dd>Main engine (to slow down, turn around and burn)</dd>
       <dt><kbd>Space</kbd></dt><dd>Mass driver</dd>
+      <dt><kbd>↓</kbd></dt><dd>Hold to raise shield (weapons offline, drains charge)</dd>
       <dt><kbd>P</kbd> <kbd>M</kbd></dt><dd>Pause, mute</dd>
     </dl>
+    <div class="rec" id="t-rec" hidden><span class="lbl">Service record</span><ol class="log" id="t-log"></ol></div>
     <button class="go" id="start" disabled>Generating field…</button>
     <p class="note">Rock mass is reported at 2.6 t/m³, typical of a stony rubble pile. Momentum is conserved when a body splits, and part of its mass is lost to dust. That lost mass is your score. There is no sound in vacuum, so what you hear is carried through the hull.</p>
   </div>
@@ -93,20 +109,23 @@ kbd{font-family:var(--mono);border:1px solid var(--line);padding:1px 6px;border-
 
 <div class="overlay" id="over" hidden>
   <div class="panel">
-    <h2 class="mark"><span>All ships lost</span>Run ended</h2>
+    <h2 class="mark"><span id="o-kick">All ships lost</span>Run ended</h2>
     <dl class="stats">
       <div><dt class="lbl">Mass cleared</dt><dd id="s-mass">0 t</dd></div>
       <div><dt class="lbl">Field reached</dt><dd id="s-field">1</dd></div>
       <div><dt class="lbl">Rounds fired</dt><dd id="s-shots">0</dd></div>
       <div><dt class="lbl">Hit rate</dt><dd id="s-acc">0%</dd></div>
+      <div><dt class="lbl">Claimed by rivals</dt><dd id="s-claim">0 t</dd></div>
+      <div><dt class="lbl">Cutters destroyed</dt><dd id="s-kills">0</dd></div>
     </dl>
+    <div class="rec" id="o-rec" hidden><span class="lbl">Service record</span><ol class="log" id="o-log"></ol></div>
     <button class="go" id="again">Launch again</button>
   </div>
 </div>
 
 <div class="touch" id="touch" hidden>
   <div class="grp"><button class="tbtn" data-k="ArrowLeft" aria-label="Rotate left">◀</button><button class="tbtn" data-k="ArrowRight" aria-label="Rotate right">▶</button></div>
-  <div class="grp"><button class="tbtn" data-k="ArrowUp" aria-label="Thrust">THR</button><button class="tbtn fire" data-k="Space" aria-label="Fire">FIRE</button></div>
+  <div class="grp"><button class="tbtn" data-k="ArrowDown" aria-label="Shield">SHLD</button><button class="tbtn" data-k="ArrowUp" aria-label="Thrust">THR</button><button class="tbtn fire" data-k="Space" aria-label="Fire">FIRE</button></div>
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
@@ -307,7 +326,7 @@ const pick=a=>a[Math.floor(rand()*a.length)];
 const TONNES=r=>2.6*4.18879*Math.pow(r*4,3); // 1 world unit = 4 m
 
 /* ---------- ship ---------- */
-const ship={x:0,y:0,vx:0,vy:0,a:0,w:0,alive:false,invuln:0,hull:100,thrust:0};
+const ship={x:0,y:0,vx:0,vy:0,a:0,w:0,alive:false,invuln:0,hull:100,thrust:0,shld:1,shUp:false,shLock:false,shDelay:0,shHit:0};
 const shipRoot=new THREE.Group(),shipModel=new THREE.Group();shipRoot.add(shipModel);scene.add(shipRoot);
 {
   const hullMat=new THREE.MeshStandardMaterial({color:0xc4c8cc,metalness:.78,roughness:.34});
@@ -400,6 +419,151 @@ const bulletGeo=new THREE.PlaneGeometry(.16,1.8);bulletGeo.translate(0,-.75,0);
 const bullets=[];const bulletPool=[];
 function getBulletMesh(){let m=bulletPool.pop();if(!m){m=new THREE.Mesh(bulletGeo,bulletMat);scene.add(m)}m.visible=true;return m}
 
+/* ---------- salvage cutter: a rival crew that strips the field for itself ---------- */
+const CUT={R:1.15,HP:7,BONUS:25000,ACC:7,VMAX:11,TURN:2.6,BV:34,MASS:1.4,RANGE:15};
+const cutRoot=new THREE.Group(),cutModel=new THREE.Group();cutRoot.add(cutModel);scene.add(cutRoot);cutRoot.visible=false;
+let cutStrobe,cutGlow;
+{
+  const plate=new THREE.MeshStandardMaterial({color:0x5d554c,metalness:.7,roughness:.55,flatShading:true});
+  const warn=new THREE.MeshStandardMaterial({color:0xc2551f,metalness:.35,roughness:.6,flatShading:true});
+  const dark=new THREE.MeshStandardMaterial({color:0x1d1f23,metalness:.85,roughness:.4});
+  const box=(m,w,h,d,x,y,z)=>{const b=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),m);b.position.set(x,y,z);cutModel.add(b);return b};
+  box(plate,.95,1.6,.34,0,0,0);                       // spine
+  box(warn,1.0,.14,.38,0,.42,0);                      // hazard band
+  for(const sx of [-1,1]){
+    box(plate,.2,.78,.22,sx*.38,1.05,0);              // grapple arms
+    box(warn,.26,.16,.24,sx*.38,1.48,0);              // claw tips
+    box(warn,.36,.95,.3,sx*.7,-.25,0);                // side pods
+    box(dark,.22,.16,.22,sx*.7,-.8,0);                // pod nozzles
+  }
+  box(dark,.42,.34,.16,0,-.4,.24);                    // bridge
+  const lt=(c,x,y,s)=>{const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:glowTex,color:c,blending:THREE.AdditiveBlending,depthWrite:false,transparent:true}));sp.position.set(x,y,.3);sp.scale.setScalar(s);cutModel.add(sp);return sp};
+  lt(0xffa030,-.88,-.72,.5);lt(0xffa030,.88,-.72,.5);
+  cutStrobe=lt(0xff3020,0,.7,.7);
+  cutGlow=new THREE.Sprite(new THREE.SpriteMaterial({map:glowTex,color:0xff9a50,blending:THREE.AdditiveBlending,depthWrite:false,transparent:true,opacity:0}));
+  cutGlow.position.set(0,-1.0,.05);cutRoot.add(cutGlow);
+}
+const cutter={on:false,x:0,y:0,vx:0,vy:0,a:0,hp:0,fireCD:0,state:'hunt',tgt:null,retarget:0,hit:0,thr:0};
+const ebulletMat=new THREE.MeshBasicMaterial({map:streakTex,color:0xff6a3a,blending:THREE.AdditiveBlending,transparent:true,depthWrite:false});
+const ebullets=[],ebulletPool=[];
+function getEBulletMesh(){let m=ebulletPool.pop();if(!m){m=new THREE.Mesh(bulletGeo,ebulletMat);scene.add(m)}m.visible=true;return m}
+function clearEBullets(){for(const b of ebullets){b.m.visible=false;ebulletPool.push(b.m)}ebullets.length=0}
+// closest approach of segment p→q to point c, compared against radius r
+function segHit(px,py,qx,qy,cx,cy,r){const sx=qx-px,sy=qy-py,l2=sx*sx+sy*sy||1e-6;const t=clamp(((cx-px)*sx+(cy-py)*sy)/l2,0,1);const dx=px+sx*t-cx,dy=py+sy*t-cy;return dx*dx+dy*dy<r*r}
+const angDiff=(a,b)=>{let d=(b-a)%(2*Math.PI);if(d>Math.PI)d-=2*Math.PI;if(d<-Math.PI)d+=2*Math.PI;return d};
+
+function spawnCutter(){
+  const side=rand()<.5?-1:1;
+  Object.assign(cutter,{on:true,x:side*(HW+1),y:rr(-HH*.6,HH*.6),vx:-side*7,vy:0,a:side*Math.PI/2,hp:CUT.HP,fireCD:1.6,state:'hunt',tgt:null,retarget:0,hit:0,thr:0});
+  cutRoot.visible=true;SFX.alarm();
+  showMsg('Salvage cutter inbound<small>rival crew · any mass it clears is theirs</small>',3);
+}
+function removeCutter(){cutter.on=false;cutter.tgt=null;cutRoot.visible=false}
+function destroyCutter(){
+  const c=cutter;
+  for(let i=0;i<140;i++){const a=rand()*6.283,s=rr(2,24),hot=rand();sparks.spawn(c.x,c.y,.5,c.vx+Math.cos(a)*s,c.vy+Math.sin(a)*s,0,rr(.3,1.3),rr(.15,.4),.05,1,.45+hot*.4,.15+hot*.3,1)}
+  for(let i=0;i<50;i++){const a=rand()*6.283,s=rr(.5,5);dust.spawn(c.x,c.y,0,c.vx+Math.cos(a)*s,c.vy+Math.sin(a)*s,0,rr(1.5,3.2),.4,2.4,.42,.38,.34,.5,.05)}
+  for(let i=0;i<9;i++){const a=rand()*6.283,s=rr(2,8);spawnChunk('M',c.x,c.y,c.vx+Math.cos(a)*s,c.vy+Math.sin(a)*s,rr(.25,.5))}
+  flash(c.x,c.y,10,0xffb070,.7,8);SFX.boom(4);G.shake=Math.min(1.6,G.shake+1.1);
+  G.score+=CUT.BONUS;G.cutKills++;
+  showMsg(`Cutter destroyed<small>+${fmtT(CUT.BONUS)} salvage</small>`,2.4);
+  removeCutter();
+}
+function hitCutter(dx,dy){
+  const c=cutter;c.hp--;c.hit=.15;c.vx+=dx*1.2;c.vy+=dy*1.2;
+  for(let k=0;k<10;k++){const a=Math.atan2(-dy,-dx)+rr(-1,1),s=rr(4,14);sparks.spawn(c.x-dx*.9,c.y-dy*.9,.6,c.vx+Math.cos(a)*s,c.vy+Math.sin(a)*s,0,rr(.1,.3),rr(.1,.2),.04,1,.7,.35,1)}
+  SFX.tick();if(c.hp<=0)destroyCutter();
+}
+function stepCutter(h){
+  const c=cutter;if(!c.on)return;
+  c.fireCD-=h;c.hit=Math.max(0,c.hit-h);c.retarget-=h;
+  if(rocks.length===0&&c.state!=='leave'){c.state='leave';showMsg('Cutter withdrawing',1.4)}
+  let tx,ty,aim=null;
+  if(c.state==='leave'){tx=c.x+(c.x>=0?60:-60);ty=c.y}
+  else{
+    const pd=ship.alive?Math.hypot(ship.x-c.x,ship.y-c.y):1e9;
+    if(ship.alive&&ship.invuln<=0&&pd<CUT.RANGE)aim=ship;
+    else{
+      if(c.retarget<=0||!rocks.includes(c.tgt)){ // prefer close, big rocks
+        let best=null,bs=1e9;for(const r of rocks){const sc=Math.hypot(r.x-c.x,r.y-c.y)-r.r*3;if(sc<bs){bs=sc;best=r}}
+        c.tgt=best;c.retarget=2.5}
+      aim=c.tgt;
+    }
+    const dx=aim.x-c.x,dy=aim.y-c.y,d=Math.hypot(dx,dy)||1,want=aim===ship?9:7+aim.cr;
+    tx=aim.x-dx/d*want;ty=aim.y-dy/d*want;
+  }
+  // steer for a standoff point, pushed away from nearby rocks
+  let dvx=tx-c.x,dvy=ty-c.y;const dl=Math.hypot(dvx,dvy)||1,sp=Math.min(CUT.VMAX,dl*1.2);dvx=dvx/dl*sp;dvy=dvy/dl*sp;
+  for(const r of rocks){const ax=c.x-r.x,ay=c.y-r.y,ad=Math.hypot(ax,ay),clr=r.cr+CUT.R+2.5;if(ad<clr&&ad>1e-3){const k=(clr-ad)/clr*14;dvx+=ax/ad*k;dvy+=ay/ad*k}}
+  const ex=dvx-c.vx,ey=dvy-c.vy,el=Math.hypot(ex,ey),acc=Math.min(el,CUT.ACC*h);
+  if(el>1e-3){c.vx+=ex/el*acc;c.vy+=ey/el*acc}
+  c.thr=clamp(el/4,0,1);
+  c.x+=c.vx*h;c.y+=c.vy*h;
+  if(c.state==='leave'){if(Math.abs(c.x)>HW+3||Math.abs(c.y)>HH+3){removeCutter();return}}else wrapObj(c,CUT.R);
+  // turn the hull toward a led aim point and fire when lined up
+  let aimA=Math.atan2(-c.vx,c.vy),err=9;
+  if(aim){
+    const rx=aim.x-c.x,ry=aim.y-c.y,rvx=aim.vx-c.vx,rvy=aim.vy-c.vy,t=Math.hypot(rx,ry)/CUT.BV;
+    const lx=rx+rvx*t,ly=ry+rvy*t;aimA=Math.atan2(-lx,ly)+(aim===ship?rr(-.06,.06):0);err=Math.abs(angDiff(c.a,aimA));
+    if(err<.1&&c.fireCD<=0&&Math.hypot(rx,ry)<26&&G.mode==='play'){
+      c.fireCD=aim===ship?1.15:1.0;
+      const fx=-Math.sin(c.a),fy=Math.cos(c.a);
+      ebullets.push({x:c.x+fx*1.6,y:c.y+fy*1.6,vx:c.vx+fx*CUT.BV,vy:c.vy+fy*CUT.BV,life:1.4,m:getEBulletMesh()});
+      for(let i=0;i<5;i++)sparks.spawn(c.x+fx*1.6,c.y+fy*1.6,.3,c.vx+fx*rr(4,9)+rr(-2,2),c.vy+fy*rr(4,9)+rr(-2,2),0,rr(.05,.12),.35,.05,1,.55,.3,.9);
+      SFX.eshot();
+    }
+  }
+  const da=angDiff(c.a,aimA);c.a+=clamp(da,-CUT.TURN*h,CUT.TURN*h);
+  // cutter vs rocks: it bumps, and hard knocks cost it plating
+  for(const r of rocks){
+    const dx=c.x-r.x,dy=c.y-r.y,rs=CUT.R+r.cr,d2=dx*dx+dy*dy;if(d2>=rs*rs)continue;
+    const d=Math.sqrt(d2)||1e-3,nx=dx/d,ny=dy/d,ov=rs-d,it=1/CUT.MASS+1/r.m;
+    c.x+=nx*ov/CUT.MASS/it;c.y+=ny*ov/CUT.MASS/it;r.x-=nx*ov/r.m/it;r.y-=ny*ov/r.m/it;
+    const vn=(c.vx-r.vx)*nx+(c.vy-r.vy)*ny;
+    if(vn<0){const J=-1.4*vn/it;c.vx+=J*nx/CUT.MASS;c.vy+=J*ny/CUT.MASS;r.vx-=J*nx/r.m;r.vy-=J*ny/r.m;
+      if(-vn>3){hitCutter(-nx,-ny);if(!c.on)return}}
+  }
+  // cutter vs player
+  if(G.mode==='play'&&ship.alive){
+    const sh=ship.shUp,dx=ship.x-c.x,dy=ship.y-c.y,rs=CUT.R+(sh?SH_R:.75),d2=dx*dx+dy*dy;
+    if(d2<rs*rs){
+      if(!sh&&ship.invuln<=0){shipExplode();hitCutter(dx,dy);hitCutter(dx,dy)}
+      else{const d=Math.sqrt(d2)||1e-3,nx=dx/d,ny=dy/d,vn=(ship.vx-c.vx)*nx+(ship.vy-c.vy)*ny;
+        ship.x+=nx*(rs-d)*.6;ship.y+=ny*(rs-d)*.6;c.x-=nx*(rs-d)*.4;c.y-=ny*(rs-d)*.4;
+        if(vn<0){ship.vx-=1.4*vn*nx*.6;ship.vy-=1.4*vn*ny*.6;c.vx+=1.4*vn*nx*.4;c.vy+=1.4*vn*ny*.4;
+          if(sh){ship.shld=Math.max(0,ship.shld-(.05+(-vn)*.012));ship.shHit=.25;SFX.clank(-vn)}}}
+    }
+  }
+}
+function stepEBullets(h){
+  for(let i=ebullets.length-1;i>=0;i--){const b=ebullets[i];
+    const px=b.x,py=b.y;b.x+=b.vx*h;b.y+=b.vy*h;b.life-=h;
+    // the player's ship
+    if(G.mode==='play'&&ship.alive){
+      const sh=ship.shUp;
+      if(segHit(px,py,b.x,b.y,ship.x,ship.y,sh?SH_R:.6)){
+        if(sh){ship.shld=Math.max(0,ship.shld-.12);ship.shHit=.25;SFX.clank(3);
+          const sp=Math.hypot(b.vx,b.vy),dx=b.vx/sp,dy=b.vy/sp;
+          for(let k=0;k<12;k++){const a=Math.atan2(-dy,-dx)+rr(-1.1,1.1),s=rr(4,14);sparks.spawn(ship.x-dx*SH_R,ship.y-dy*SH_R,.6,ship.vx+Math.cos(a)*s,ship.vy+Math.sin(a)*s,0,rr(.12,.3),rr(.12,.2),.04,.55,.85,1,1)}}
+        else if(ship.invuln<=0)shipExplode();
+        b.life=0;
+      }
+    }
+    // rocks: the cutter's kills are claimed by the rival crew, not scored
+    if(b.life>0)for(let k=0;k<rocks.length;k++){const r=rocks[k];
+      if(!segHit(px,py,b.x,b.y,r.x,r.y,r.cr))continue;
+      const sp=Math.hypot(b.vx,b.vy),dx=b.vx/sp,dy=b.vy/sp;
+      let nx=px-r.x,ny=py-r.y;const nl=Math.hypot(nx,ny)||1;nx/=nl;ny/=nl;
+      r.hp--;
+      if(r.hp<=0)destroyRock(k,dx,dy,b.vx,b.vy,false);
+      else{r.vx+=dx*6/r.m;r.vy+=dy*6/r.m;chip(r.x+nx*r.cr,r.y+ny*r.cr,nx,ny,r.type,r.vx,r.vy)}
+      b.life=0;break;
+    }
+    if(b.life>0)wrapObj(b,0);
+    if(b.life<=0){b.m.visible=false;ebulletPool.push(b.m);ebullets.splice(i,1)}
+  }
+}
+
 /* ---------- rocks ---------- */
 const rocks=[];let grpId=1;
 class Rock{
@@ -423,11 +587,19 @@ const SFX={ctx:null,muted:false,
     if(this.ctx){if(this.ctx.state==='suspended')this.ctx.resume();return}
     try{this.ctx=new (window.AudioContext||window.webkitAudioContext)()}catch(e){return}
     const c=this.ctx;this.master=c.createGain();this.master.gain.value=.6;
-    this.hull=c.createBiquadFilter();this.hull.type='lowpass';this.hull.frequency.value=2400;this.hull.Q.value=.3;
+    this.hull=c.createBiquadFilter();this.hull.type='lowpass';this.hull.frequency.value=4800;this.hull.Q.value=.3;
     this.hull.connect(this.master);this.master.connect(c.destination);
     const len=c.sampleRate*2,b=c.createBuffer(1,len,c.sampleRate),d=b.getChannelData(0);let last=0;
     for(let i=0;i<len;i++){const w=Math.random()*2-1;last=(last+.04*w)/1.04;d[i]=w*.5+last*3}
     this.noise=b;
+    // white noise (no low-frequency drift) for crack and rubble layers
+    const wb=c.createBuffer(1,c.sampleRate*2,c.sampleRate),wd=wb.getChannelData(0);for(let i=0;i<wd.length;i++)wd[i]=Math.random()*2-1;this.white=wb;
+    // soft-clip stage so impacts crunch rather than ring
+    const ws=c.createWaveShaper(),N=1024,cv=new Float32Array(N);for(let i=0;i<N;i++){const x=i/(N-1)*2-1;cv[i]=Math.tanh(x*2.6)/Math.tanh(2.6)}
+    ws.curve=cv;ws.oversample='2x';ws.connect(this.hull);this.crunch=ws;
+    // shield hum
+    const ho=c.createOscillator();ho.type='sawtooth';ho.frequency.value=58;const hf=c.createBiquadFilter();hf.type='lowpass';hf.frequency.value=320;hf.Q.value=6;
+    const hg=c.createGain();hg.gain.value=0;ho.connect(hf);hf.connect(hg);hg.connect(this.hull);ho.start();this.shG=hg;this.shF=hf;this.shO=ho;
     const s=c.createBufferSource();s.buffer=b;s.loop=true;const f=c.createBiquadFilter();f.type='lowpass';f.frequency.value=260;
     const g=c.createGain();g.gain.value=0;s.connect(f);f.connect(g);g.connect(this.hull);s.start();this.thrG=g;this.thrF=f;
   },
@@ -439,14 +611,36 @@ const SFX={ctx:null,muted:false,
     const g=c.createGain();this.env(g,.32,.12,t);o.connect(g);g.connect(this.hull);o.start(t);o.stop(t+.14);
     const n=c.createBufferSource();n.buffer=this.noise;const hp=c.createBiquadFilter();hp.type='bandpass';hp.frequency.value=1400;
     const g2=c.createGain();this.env(g2,.12,.05,t);n.connect(hp);hp.connect(g2);g2.connect(this.hull);n.start(t,Math.random());n.stop(t+.07)},
-  boom(sz){if(!this.ctx)return;const c=this.ctx,t=this.t(),dur=.5+sz*.28;
-    const n=c.createBufferSource();n.buffer=this.noise;const lp=c.createBiquadFilter();lp.type='lowpass';lp.frequency.setValueAtTime(240+sz*260,t);lp.frequency.exponentialRampToValueAtTime(50,t+dur);
-    const g=c.createGain();this.env(g,Math.min(.9,.25+sz*.16),dur,t);n.connect(lp);lp.connect(g);g.connect(this.hull);n.start(t,Math.random());n.stop(t+dur+.05);
-    const o=c.createOscillator();o.type='sine';o.frequency.setValueAtTime(75,t);o.frequency.exponentialRampToValueAtTime(26,t+dur*.8);
-    const g2=c.createGain();this.env(g2,Math.min(.7,.15+sz*.12),dur*.8,t);o.connect(g2);g2.connect(this.hull);o.start(t);o.stop(t+dur)},
+  // one filtered noise burst: the building block for every impact
+  grain(buf,type,f0,f1,q,peak,dur,t0,dest){const c=this.ctx;
+    const n=c.createBufferSource();n.buffer=buf;n.playbackRate.value=.85+Math.random()*.3;
+    const f=c.createBiquadFilter();f.type=type;f.Q.value=q;f.frequency.setValueAtTime(f0,t0);if(f1!==f0)f.frequency.exponentialRampToValueAtTime(f1,t0+dur);
+    const g=c.createGain();this.env(g,peak,dur,t0);n.connect(f);f.connect(g);g.connect(dest||this.crunch);
+    n.start(t0,Math.random()*.5);n.stop(t0+dur+.05)},
+  // rock breaking: sharp crack, a broadband crash that darkens as it decays, then rubble settling. No pitched layers.
+  boom(sz){if(!this.ctx)return;const t=this.t(),dur=.35+sz*.22,k=Math.min(1,.3+sz*.2);
+    this.grain(this.white,'highpass',1800,1800,.7,.55*k,.05+sz*.01,t);
+    this.grain(this.white,'lowpass',5200+sz*600,300,.5,.85*k,dur,t);
+    this.grain(this.noise,'lowpass',180,90,.7,.6*k,.12+sz*.05,t,this.hull);
+    const rub=Math.round(3+sz*3);
+    for(let i=0;i<rub;i++){const dt=.03+Math.pow(Math.random(),1.6)*dur*.9;
+      this.grain(this.white,'bandpass',rr(500,3200),rr(300,1800),rr(1.2,3),.35*k*(1-dt/dur*.7),rr(.03,.09),t+dt)}},
+  // shield taking a hit: a bright electric snap over a short metallic scrape
+  clank(v){if(!this.ctx)return;const t=this.t(),k=Math.min(1,.35+v*.08);
+    this.grain(this.white,'bandpass',3800,1200,5,.5*k,.16,t);
+    this.grain(this.white,'highpass',2500,2500,.7,.35*k,.05,t);
+    this.grain(this.noise,'lowpass',400,120,.7,.4*k,.18,t,this.hull)},
+  shield(on,lvl){if(!this.ctx)return;const t=this.t();
+    this.shG.gain.setTargetAtTime(on?.16:0,t,on?.04:.08);
+    this.shF.frequency.setTargetAtTime(220+lvl*260,t,.1);this.shO.frequency.setTargetAtTime(48+lvl*16,t,.2)},
+  eshot(){if(!this.ctx)return;const c=this.ctx,t=this.t();
+    const o=c.createOscillator();o.type='sawtooth';o.frequency.setValueAtTime(520,t);o.frequency.exponentialRampToValueAtTime(90,t+.12);
+    const g=c.createGain();this.env(g,.12,.13,t);o.connect(g);g.connect(this.crunch);o.start(t);o.stop(t+.15);
+    this.grain(this.white,'bandpass',2200,900,2,.14,.06,t)},
   tick(){if(!this.ctx)return;const c=this.ctx,t=this.t();
     const n=c.createBufferSource();n.buffer=this.noise;const bp=c.createBiquadFilter();bp.type='bandpass';bp.frequency.value=700+Math.random()*400;bp.Q.value=4;
-    const g=c.createGain();this.env(g,.25,.09,t);n.connect(bp);bp.connect(g);g.connect(this.hull);n.start(t,Math.random());n.stop(t+.1)},
+    const g=c.createGain();this.env(g,.25,.09,t);n.connect(bp);bp.connect(g);g.connect(this.crunch);n.start(t,Math.random());n.stop(t+.1);
+    this.grain(this.white,'highpass',2600,2600,.7,.18,.03,t)},
   clank(v){if(!this.ctx)return;const c=this.ctx,t=this.t();
     for(const f of [310,467,733]){const o=c.createOscillator();o.type='sine';o.frequency.value=f*(1+Math.random()*.04);const g=c.createGain();this.env(g,Math.min(.35,.06+v*.03),.5,t);o.connect(g);g.connect(this.hull);o.start(t);o.stop(t+.55)}
     this.boom(.6)},
@@ -456,9 +650,30 @@ const SFX={ctx:null,muted:false,
 };
 
 /* ---------- game state ---------- */
-const G={mode:'title',score:0,ships:3,wave:0,waveT:0,respawnT:0,overT:0,fireCD:0,fa:true,paused:false,shots:0,hits:0,shake:0,lastAlarm:0};
+const G={mode:'title',score:0,ships:3,wave:0,waveT:0,respawnT:0,overT:0,fireCD:0,fa:true,paused:false,shots:0,hits:0,shake:0,lastAlarm:0,cutT:0,claimed:0,cutKills:0};
 const keys={};
 const fmtT=v=>Math.round(v).toLocaleString('en-US')+' t';
+
+/* ---------- service record (top runs, this browser only) ---------- */
+const LOG_KEY='kessler-belt.record.v1',LOG_N=5;
+function loadLog(){
+  try{const a=JSON.parse(localStorage.getItem(LOG_KEY)||'[]');
+    return Array.isArray(a)?a.filter(e=>e&&Number.isFinite(e.m)&&e.m>0).sort((a,b)=>b.m-a.m).slice(0,LOG_N):[]}
+  catch(_){return[]}
+}
+function saveLog(){try{localStorage.setItem(LOG_KEY,JSON.stringify(LOG))}catch(_){}}
+let LOG=loadLog();
+const fmtDate=d=>{const t=new Date(d);return isNaN(t)?'—':t.toLocaleDateString(undefined,{month:'short',day:'numeric'})};
+function renderLog(list,wrap,hi=null){
+  list.innerHTML=LOG.map(e=>`<li${e===hi?' class="me"':''}><span>${fmtT(e.m)}</span><span>Field ${Number(e.f)|0}</span><span>${Number(e.a)|0}%</span><span>${fmtDate(e.d)}</span></li>`).join('');
+  wrap.hidden=LOG.length===0;
+}
+function recordRun(){
+  if(G.score<1)return null;
+  const e={m:Math.round(G.score),f:G.wave,a:G.shots?Math.round(100*G.hits/G.shots):0,d:Date.now()};
+  LOG.push(e);LOG.sort((a,b)=>b.m-a.m);LOG=LOG.slice(0,LOG_N);saveLog();
+  return LOG.includes(e)?e:null;
+}
 
 function wrapObj(o,m){
   const W=HW+m,H=HH+m;
@@ -480,16 +695,20 @@ function nextWave(){
   spawnField(n,1.1+G.wave*.28,true);
   const mass=rocks.reduce((s,r)=>s+TONNES(r.r),0);
   showMsg(`Field ${G.wave}<small>${n} bodies · ${fmtT(mass)}</small>`,2.8);
+  G.cutT=G.wave>=3&&G.wave%2===1?rr(5,8):0; // rival crews work the odd fields from 3 on
 }
 function resetShip(){
-  Object.assign(ship,{x:0,y:0,vx:0,vy:0,a:0,w:0,alive:true,invuln:3,hull:100,thrust:0});
+  Object.assign(ship,{x:0,y:0,vx:0,vy:0,a:0,w:0,alive:true,invuln:3,hull:100,thrust:0,shld:1,shUp:false,shLock:false,shDelay:0,shHit:0});
   shipRoot.visible=true;
 }
 function startGame(){
   SFX.init();
   clearRocks();dust.clear();sparks.clear();
   for(const b of bullets){b.m.visible=false;bulletPool.push(b.m)}bullets.length=0;
-  Object.assign(G,{mode:'play',score:0,ships:3,wave:0,waveT:0,respawnT:0,overT:0,fireCD:0,shots:0,hits:0,paused:false});
+  Object.assign(G,{mode:'play',score:0,ships:3,wave:0,waveT:0,respawnT:0,overT:0,fireCD:0,shots:0,hits:0,paused:false,cutT:0,claimed:0,cutKills:0});
+  removeCutter();clearEBullets();
+  G.record=LOG.length?LOG[0].m:0;G.recordBeat=false;
+  const b=$('best');b.classList.remove('beat');b.textContent=G.record?'Record '+fmtT(G.record):'';
   resetShip();nextWave();
   $('title').hidden=true;$('over').hidden=true;$('hud').hidden=false;
   if(isTouch)$('touch').hidden=false;
@@ -500,6 +719,13 @@ function gameOver(){
   G.mode='over';SFX.thrust(0);
   $('s-mass').textContent=fmtT(G.score);$('s-field').textContent=G.wave;$('s-shots').textContent=G.shots.toLocaleString('en-US');
   $('s-acc').textContent=(G.shots?Math.round(100*G.hits/G.shots):0)+'%';
+  $('s-claim').textContent=fmtT(G.claimed);$('s-kills').textContent=G.cutKills;
+  const e=recordRun();
+  let kick='All ships lost';
+  if(e===LOG[0])kick=LOG.length>1?'New record':'First run logged';
+  else if(e)kick='Entered service record';
+  $('o-kick').textContent=kick;
+  renderLog($('o-log'),$('o-rec'),e);
   $('over').hidden=false;$('touch').hidden=true;$('again').focus({preventScroll:true});
 }
 
@@ -521,7 +747,7 @@ function chip(x,y,nx,ny,type,vx,vy){
   flash(x,y,1.6,0xffe0b8,.14,1.6);SFX.tick();
 }
 function shipExplode(){
-  const x=ship.x,y=ship.y;ship.alive=false;shipRoot.visible=false;SFX.thrust(0);
+  const x=ship.x,y=ship.y;ship.alive=false;shipRoot.visible=false;SFX.thrust(0);SFX.shield(false,0);
   for(let i=0;i<120;i++){const a=rand()*6.283,s=rr(2,22);const hot=rand();sparks.spawn(x,y,.5,ship.vx+Math.cos(a)*s,ship.vy+Math.sin(a)*s,0,rr(.3,1.2),rr(.15,.4),.05,1,.6+hot*.4,.3+hot*.6,1)}
   for(let i=0;i<40;i++){const a=rand()*6.283,s=rr(.5,4);dust.spawn(x,y,0,ship.vx+Math.cos(a)*s,ship.vy+Math.sin(a)*s,0,rr(1.5,3),.4,2.2,.5,.52,.56,.45,.05)}
   flash(x,y,9,0xcfe6ff,.6,7);SFX.boom(3.5);G.shake=1.4;
@@ -529,7 +755,7 @@ function shipExplode(){
   if(G.ships>0)G.respawnT=2.6;else G.overT=2.4;
 }
 
-function destroyRock(idx,ix,iy,bvx,bvy){
+function destroyRock(idx,ix,iy,bvx,bvy,credit=true){
   const r=rocks[idx];rocks.splice(idx,1);r.remove();
   const R3=r.r*r.r*r.r;const pieces=[];
   if(r.r>1.3){
@@ -547,12 +773,13 @@ function destroyRock(idx,ix,iy,bvx,bvy){
     const off=(r.r-ri)*.75+ri*.25;
     const c=new Rock(ri,r.type,r.x+Math.cos(a)*off,r.y+Math.sin(a)*off,r.vx+kx,r.vy+ky,g);rocks.push(c);childMass+=TONNES(ri);
   });
-  G.score+=TONNES(r.r)-childMass;
+  if(credit)G.score+=TONNES(r.r)-childMass;else G.claimed+=TONNES(r.r)-childMass;
   explode(r.x,r.y,r.vx,r.vy,r.r,r.type);
 }
 
 /* ---------- simulation ---------- */
 const THR=10,ROT_ACC=17,ROT_MAX=4.4,BULLET_V=58,VMAX=34;
+const SH_DRAIN=.26,SH_REGEN=.075,SH_DELAY=.9,SH_RELOCK=.3,SH_R=1.5; // full charge ≈ 3.8 s up, ≈ 13 s to refill
 let rcsSide=0;
 const tmpQ=new THREE.Quaternion();
 function step(h){
@@ -569,8 +796,17 @@ function step(h){
     const sp=Math.hypot(ship.vx,ship.vy);if(sp>VMAX){ship.vx*=VMAX/sp;ship.vy*=VMAX/sp}
     ship.x+=ship.vx*h;ship.y+=ship.vy*h;wrapObj(ship,1);
     ship.invuln=Math.max(0,ship.invuln-h);
+    // shield: hold to raise; drains while up, recharges after a short delay; locks out when emptied
+    if(ship.shLock&&ship.shld>=SH_RELOCK)ship.shLock=false;
+    ship.shUp=!!(keys.ArrowDown||keys.KeyS)&&!ship.shLock&&ship.shld>0;
+    if(ship.shUp){
+      ship.shld-=SH_DRAIN*h;ship.shDelay=SH_DELAY;
+      if(ship.shld<=0){ship.shld=0;ship.shUp=false;ship.shLock=true;showMsg('Shield depleted',1.2);SFX.alarm()}
+      else if(ship.shld<.25&&(G.lastAlarm-=h)<=0){G.lastAlarm=.7;SFX.alarm()}
+    }else{ship.shDelay-=h;if(ship.shDelay<=0)ship.shld=Math.min(1,ship.shld+SH_REGEN*h);G.lastAlarm=0}
+    ship.shHit=Math.max(0,ship.shHit-h);
     G.fireCD-=h;
-    if(keys.Space&&G.fireCD<=0){
+    if(keys.Space&&G.fireCD<=0&&!ship.shUp){
       G.fireCD=.15;G.shots++;
       const m=getBulletMesh();
       bullets.push({x:ship.x+fx*1.05,y:ship.y+fy*1.05,vx:ship.vx+fx*BULLET_V,vy:ship.vy+fy*BULLET_V,life:1.05,m});
@@ -602,7 +838,9 @@ function step(h){
   for(let i=bullets.length-1;i>=0;i--){const b=bullets[i];
     const px=b.x,py=b.y;b.x+=b.vx*h;b.y+=b.vy*h;b.life-=h;
     let hit=-1;
-    for(let k=0;k<rocks.length;k++){const r=rocks[k];
+    if(cutter.on&&segHit(px,py,b.x,b.y,cutter.x,cutter.y,CUT.R)){
+      const sp=Math.hypot(b.vx,b.vy);G.hits++;hitCutter(b.vx/sp,b.vy/sp);b.life=0;
+    }else for(let k=0;k<rocks.length;k++){const r=rocks[k];
       const sx=b.x-px,sy=b.y-py,l2=sx*sx+sy*sy||1e-6;let t=((r.x-px)*sx+(r.y-py)*sy)/l2;t=clamp(t,0,1);
       const cx=px+sx*t-r.x,cy=py+sy*t-r.y;if(cx*cx+cy*cy<r.cr*r.cr){hit=k;break}}
     if(hit>=0){
@@ -618,17 +856,22 @@ function step(h){
     }else wrapObj(b,0);
     if(b.life<=0){b.m.visible=false;bulletPool.push(b.m);bullets.splice(i,1)}
   }
+  stepCutter(h);stepEBullets(h);
   // ship-rock
   if(G.mode==='play'&&ship.alive){
-    const sr=.75,sm=.35;
+    const sh=ship.shUp,sr=sh?SH_R:.75,sm=sh?.6:.35;
     for(const r of rocks){
       const dx=ship.x-r.x,dy=ship.y-r.y,rs=sr+r.cr,d2=dx*dx+dy*dy;if(d2>=rs*rs)continue;
-      if(ship.invuln<=0){shipExplode();break} // any contact is fatal
+      if(ship.invuln<=0&&!sh){shipExplode();break} // any contact is fatal
       const d=Math.sqrt(d2)||1e-3,nx=dx/d,ny=dy/d,ov=rs-d,it=1/sm+1/r.m;
       ship.x+=nx*ov*(1/sm)/it;ship.y+=ny*ov*(1/sm)/it;r.x-=nx*ov*(1/r.m)/it;r.y-=ny*ov*(1/r.m)/it;
       const vn=(ship.vx-r.vx)*nx+(ship.vy-r.vy)*ny;
       if(vn<0){const J=-(1.45)*vn/it;ship.vx+=J*nx/sm;ship.vy+=J*ny/sm;r.vx-=J*nx/r.m;r.vy-=J*ny/r.m;ship.w+=rr(-2,2);
-        if(-vn>.6)SFX.tick(); // shielded bounce during respawn grace
+        if(sh){ // each impact costs charge in proportion to closing speed
+          ship.shld=Math.max(0,ship.shld-(.04+(-vn)*.012));ship.shHit=.25;SFX.clank(-vn);G.shake=Math.min(1.2,G.shake+.25);
+          const cx=ship.x-nx*SH_R,cy=ship.y-ny*SH_R;
+          for(let k=0;k<14;k++){const a=Math.atan2(-ny,-nx)+Math.PI+rr(-1.2,1.2),s=rr(4,14);sparks.spawn(cx,cy,.6,ship.vx+Math.cos(a)*s,ship.vy+Math.sin(a)*s,0,rr(.12,.35),rr(.12,.22),.04,.55,.85,1,1)}
+        }else if(-vn>.6)SFX.tick(); // shielded bounce during respawn grace
       }
     }
   }
@@ -650,9 +893,21 @@ function visuals(dt,time){
       const px=ship.x+fx*.55+(-fy)*side*.18,py=ship.y+fy*.55+fx*side*.18;
       dust.spawn(px,py,.2,ship.vx+(-fy)*side*4+rr(-.5,.5),ship.vy+fx*side*4+rr(-.5,.5),0,rr(.18,.35),.12,.7,.85,.88,.92,.45)}
     const blink=(time%1.2)<.12;navR.material.opacity=navG.material.opacity=.9;strobe.material.opacity=blink?1:0;
-    shield.material.opacity=ship.invuln>0?(.35+.25*Math.sin(time*18))*Math.min(1,ship.invuln):0;
+    let so=0;
+    if(ship.shUp)so=.6+.12*Math.sin(time*30)-(ship.shld<.25&&Math.sin(time*38)>0?.4:0);
+    else if(ship.invuln>0)so=(.35+.25*Math.sin(time*18))*Math.min(1,ship.invuln);
+    shield.material.opacity=Math.min(1,so+ship.shHit*2.4);
+    shield.scale.setScalar(3.4*(1+ship.shHit*.3));
+    SFX.shield(ship.shUp&&!G.paused,ship.shld);
     SFX.thrust(G.paused?0:th);
   }
+  // cutter
+  if(cutter.on){const c=cutter;cutRoot.position.set(c.x,c.y,0);cutRoot.rotation.z=c.a;
+    cutModel.rotation.y=Math.sin(time*1.3)*.12;
+    const fl=.85+Math.random()*.3;cutGlow.material.opacity=c.thr*fl;cutGlow.scale.setScalar(.8+c.thr*1.2*fl);
+    cutStrobe.material.opacity=(time%.9)<.1||c.hit>0?1:0;
+    cutModel.position.set(c.hit>0?rr(-.06,.06):0,c.hit>0?rr(-.06,.06):0,0)}
+  for(const b of ebullets){b.m.position.set(b.x,b.y,.4);b.m.rotation.z=Math.atan2(-b.vx,b.vy)}
   // rocks
   for(const r of rocks)r.mesh.position.set(r.x,r.y,r.z);
   // bullets
@@ -681,7 +936,13 @@ function hud(dt){
   const sp=Math.hypot(ship.vx,ship.vy)*4;$('vel').textContent=sp.toFixed(1).padStart(5,' ')+' m/s';
   const hd=((-ship.a*180/Math.PI)%360+360)%360;$('hdg').textContent='HDG '+String(Math.round(hd)%360).padStart(3,'0')+'°';
   $('score').textContent=fmtT(G.score);
-  $('wave').textContent=`Field ${G.wave} · ${rocks.length} bod${rocks.length===1?'y':'ies'}`;
+  const sb=$('shbar');sb.querySelector('i').style.width=(ship.shld*100).toFixed(1)+'%';
+  sb.classList.toggle('up',ship.shUp);sb.classList.toggle('lock',ship.shLock);sb.classList.toggle('low',!ship.shLock&&ship.shld<.25);
+  if(G.mode==='play'&&G.record&&!G.recordBeat&&G.score>G.record){
+    G.recordBeat=true;const b=$('best');b.classList.add('beat');b.textContent='New record';
+    showMsg('Record broken<small>previous best '+fmtT(G.record)+'</small>',2.4);
+  }
+  $('wave').textContent=`Field ${G.wave} · ${rocks.length} bod${rocks.length===1?'y':'ies'}`+(cutter.on?' · cutter':'');
 }
 
 /* ---------- loop ---------- */
@@ -700,7 +961,9 @@ function frame(now){
           const clear=rocks.every(r=>Math.hypot(r.x,r.y)>r.cr+6);
           if(clear||G.respawnT<-3){resetShip();showMsg('Replacement ship on station',1.6)}else G.respawnT=.1}}
         if(G.overT>0){G.overT-=dt;if(G.overT<=0)gameOver()}
-      }else if(rocks.length===0){
+      }
+      if(G.cutT>0){G.cutT-=dt;if(G.cutT<=0&&!cutter.on&&rocks.length>1)spawnCutter()}
+      if(ship.alive&&rocks.length===0&&!cutter.on){
         if(G.waveT<=0){G.waveT=2.6;showMsg('Field clear',1.8)}
         else{G.waveT-=dt;if(G.waveT<=0)nextWave()}
       }
@@ -725,7 +988,7 @@ function resize(){
 addEventListener('resize',resize);
 
 /* ---------- input ---------- */
-const GAME_KEYS=new Set(['ArrowLeft','ArrowRight','ArrowUp','Space','KeyA','KeyD','KeyW']);
+const GAME_KEYS=new Set(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Space','KeyA','KeyD','KeyW','KeyS']);
 addEventListener('keydown',e=>{
   if(GAME_KEYS.has(e.code)&&G.mode==='play'){e.preventDefault();keys[e.code]=true}
   if(e.repeat)return;
@@ -748,6 +1011,7 @@ canvas.addEventListener('pointerdown',()=>{if(G.paused&&G.mode==='play'){G.pause
 
 /* ---------- boot ---------- */
 resize();
+renderLog($('t-log'),$('t-rec'));
 requestAnimationFrame(frame);
 setTimeout(()=>{
   buildProtos();
